@@ -135,10 +135,11 @@ class OutageReport extends ReportHook
         $historyStart = $start * 1000;
         $historyEnd = $end * 1000;
         $candidates = $this->fetchCandidates($historyStart, $historyEnd, $config);
+        $eventsByCandidate = $this->fetchEventsForCandidates($candidates, $historyStart, $historyEnd);
         $objects = [];
 
         foreach ($candidates as $candidate) {
-            $events = $this->fetchEvents($candidate, $historyStart, $historyEnd);
+            $events = $eventsByCandidate[$this->getCandidateKey($candidate)] ?? [];
             $object = $this->buildObject($candidate, $events, $start, $end, $config);
 
             if ($object['outage_seconds'] > 0) {
@@ -335,42 +336,142 @@ class OutageReport extends ReportHook
      *
      * @return array<int, object>
      */
-    private function fetchEvents(array $candidate, int $historyStart, int $historyEnd): array
+    private function fetchEventsForCandidates(array $candidates, int $historyStart, int $historyEnd): array
     {
-        $objectType = $candidate['object_type'];
-        $objectCondition = sprintf(
-            'hi.object_type = ? AND hi.event_type = ? AND hi.host_id = %s',
-            $this->binaryExpression()
-        );
-        $objectParams = [$objectType, 'state_change', $candidate['host_id']];
-
-        if ($objectType === self::TYPE_SERVICE) {
-            $objectCondition .= sprintf(' AND hi.service_id = %s', $this->binaryExpression());
-            $objectParams[] = $candidate['service_id'];
-        } else {
-            $objectCondition .= ' AND hi.service_id IS NULL';
+        if (empty($candidates)) {
+            return [];
         }
 
-        $sql = '(SELECT sh.event_time, sh.hard_state, sh.previous_hard_state, sh.output, sh.long_output'
+        $eventsByCandidate = [];
+        foreach ($candidates as $candidate) {
+            $eventsByCandidate[$this->getCandidateKey($candidate)] = [];
+        }
+
+        foreach (array_chunk($candidates, 100) as $candidateChunk) {
+            $conditionParams = [];
+            $candidateCondition = $this->buildCandidatesCondition($candidateChunk, $conditionParams);
+
+            $initialEvents = $this->fetchInitialEvents($candidateCondition, $conditionParams, $historyStart);
+            foreach ($initialEvents as $event) {
+                $eventsByCandidate[$this->getEventKey($event)] = [$event];
+            }
+
+            $rangeEvents = $this->fetchRangeEvents($candidateCondition, $conditionParams, $historyStart, $historyEnd);
+            foreach ($rangeEvents as $event) {
+                $key = $this->getEventKey($event);
+                if (! array_key_exists($key, $eventsByCandidate)) {
+                    continue;
+                }
+
+                $eventsByCandidate[$key][] = $event;
+            }
+        }
+
+        return $eventsByCandidate;
+    }
+
+    /**
+     * @param array<int, array<string, string|int>> $candidates
+     * @param array<int, string>                    $params
+     */
+    private function buildCandidatesCondition(array $candidates, array &$params): string
+    {
+        $conditions = [];
+        foreach ($candidates as $candidate) {
+            $condition = sprintf('(hi.object_type = ? AND hi.host_id = %s', $this->binaryExpression());
+            $params[] = (string) $candidate['object_type'];
+            $params[] = (string) $candidate['host_id'];
+
+            if ($candidate['object_type'] === self::TYPE_SERVICE) {
+                $condition .= sprintf(' AND hi.service_id = %s', $this->binaryExpression());
+                $params[] = (string) $candidate['service_id'];
+            } else {
+                $condition .= ' AND hi.service_id IS NULL';
+            }
+
+            $condition .= ')';
+            $conditions[] = $condition;
+        }
+
+        return '(' . implode(' OR ', $conditions) . ')';
+    }
+
+    /**
+     * @param array<int, string> $conditionParams
+     *
+     * @return array<int, object>
+     */
+    private function fetchInitialEvents(string $candidateCondition, array $conditionParams, int $historyStart): array
+    {
+        $serviceIdMatch = '(hi2.service_id = hi.service_id OR (hi2.service_id IS NULL AND hi.service_id IS NULL))';
+        $sql = sprintf(
+            'SELECT hi.object_type, %s AS host_id, %s AS service_id,'
+            . ' sh.event_time, sh.hard_state, sh.previous_hard_state, sh.output, sh.long_output'
             . ' FROM history hi'
             . ' INNER JOIN state_history sh ON sh.id = hi.state_history_id'
-            . " WHERE $objectCondition AND hi.event_time <= ?"
-            . ' ORDER BY hi.event_time DESC LIMIT 1)'
-            . ' UNION ALL'
-            . ' (SELECT sh.event_time, sh.hard_state, sh.previous_hard_state, sh.output, sh.long_output'
-            . ' FROM history hi'
-            . ' INNER JOIN state_history sh ON sh.id = hi.state_history_id'
-            . " WHERE $objectCondition AND hi.event_time > ? AND hi.event_time <= ?"
-            . ' ORDER BY hi.event_time ASC)'
-            . ' ORDER BY event_time ASC';
-        $params = array_merge(
-            $objectParams,
-            [$historyStart],
-            $objectParams,
-            [$historyStart, $historyEnd]
+            . ' WHERE hi.event_type = ? AND hi.event_time <= ? AND %s'
+            . ' AND NOT EXISTS ('
+            . ' SELECT 1 FROM history hi2'
+            . ' WHERE hi2.event_type = hi.event_type'
+            . '   AND hi2.object_type = hi.object_type'
+            . '   AND hi2.host_id = hi.host_id'
+            . '   AND %s'
+            . '   AND hi2.event_time <= ?'
+            . '   AND hi2.event_time > hi.event_time'
+            . ' )'
+            . ' ORDER BY hi.event_time ASC',
+            $this->hexExpression('hi.host_id'),
+            $this->hexExpression('hi.service_id'),
+            $candidateCondition,
+            $serviceIdMatch
         );
 
+        $params = array_merge(['state_change', $historyStart], $conditionParams, [$historyStart]);
+
         return IcingadbDatabase::get()->prepexec($sql, $params)->fetchAll(PDO::FETCH_OBJ);
+    }
+
+    /**
+     * @param array<int, string> $conditionParams
+     *
+     * @return array<int, object>
+     */
+    private function fetchRangeEvents(
+        string $candidateCondition,
+        array $conditionParams,
+        int $historyStart,
+        int $historyEnd
+    ): array {
+        $sql = sprintf(
+            'SELECT hi.object_type, %s AS host_id, %s AS service_id,'
+            . ' sh.event_time, sh.hard_state, sh.previous_hard_state, sh.output, sh.long_output'
+            . ' FROM history hi'
+            . ' INNER JOIN state_history sh ON sh.id = hi.state_history_id'
+            . ' WHERE hi.event_type = ?'
+            . '   AND hi.event_time > ? AND hi.event_time <= ?'
+            . '   AND %s'
+            . ' ORDER BY hi.event_time ASC',
+            $this->hexExpression('hi.host_id'),
+            $this->hexExpression('hi.service_id'),
+            $candidateCondition
+        );
+
+        $params = array_merge(['state_change', $historyStart, $historyEnd], $conditionParams);
+
+        return IcingadbDatabase::get()->prepexec($sql, $params)->fetchAll(PDO::FETCH_OBJ);
+    }
+
+    /**
+     * @param array<string, string|int> $candidate
+     */
+    private function getCandidateKey(array $candidate): string
+    {
+        return $candidate['object_type'] . '|' . $candidate['host_id'] . '|' . ($candidate['service_id'] ?? '');
+    }
+
+    private function getEventKey(object $event): string
+    {
+        return (string) $event->object_type . '|' . (string) $event->host_id . '|' . (string) ($event->service_id ?? '');
     }
 
     /**
