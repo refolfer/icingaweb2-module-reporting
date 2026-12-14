@@ -10,6 +10,7 @@ use Icinga\Module\Reporting\Hook\ReportHook;
 use Icinga\Module\Reporting\IcingadbDatabase;
 use Icinga\Module\Reporting\ReportData;
 use Icinga\Module\Reporting\ReportRow;
+use Icinga\Module\Reporting\Restrictions;
 use Icinga\Module\Reporting\Timerange;
 use ipl\Html\Form;
 use ipl\Html\Html;
@@ -94,9 +95,15 @@ class EventHistoryReport extends ReportHook
         foreach (['event_hosts' => 'host', 'event_services' => 'service'] as $field => $table) {
             $listId = 'reporting-' . $field;
             $options = [];
+            $params = [];
+            $restriction = $this->getRestrictionSql($params);
             foreach (IcingadbDatabase::get()->prepexec(
-                'SELECT DISTINCT name FROM ' . $table . ' ORDER BY name LIMIT 1000',
-                []
+                'SELECT DISTINCT ' . ($table === 'host' ? 'h.name' : 's.name')
+                . ' FROM host h LEFT JOIN service s ON s.host_id = h.id'
+                . ' WHERE ' . ($table === 'host' ? '1 = 1' : 's.id IS NOT NULL')
+                . ($restriction === '' ? '' : ' AND ' . $restriction)
+                . ' ORDER BY 1 LIMIT 1000',
+                $params
             )->fetchAll(PDO::FETCH_COLUMN) as $name) {
                 $options[] = Html::tag('option', ['value' => $name]);
             }
@@ -168,6 +175,10 @@ class EventHistoryReport extends ReportHook
 
         $where = ['sh.event_time >= ?', 'sh.event_time <= ?', "hi.event_type = 'state_change'"];
         $params = [$start * 1000, $end * 1000];
+        $restriction = $this->getRestrictionSql($params, $config['filter'] ?? null);
+        if ($restriction !== '') {
+            $where[] = $restriction;
+        }
         foreach (['event_hosts' => 'h.name', 'event_services' => 's.name'] as $field => $column) {
             $names = $this->names($config[$field] ?? '');
             if ($names) {
@@ -251,6 +262,32 @@ class EventHistoryReport extends ReportHook
     private function names(string $value): array
     {
         return array_values(array_unique(array_filter(array_map('trim', explode(',', $value)), 'strlen')));
+    }
+
+    private function getRestrictionSql(array &$params, ?string $filter = null): string
+    {
+        if ($filter === null) {
+            $restrictions = Restrictions::getObjectRestrictions();
+            if (! $restrictions) {
+                return '';
+            }
+            $filter = implode('|', array_map(function (string $restriction): string {
+                return '(' . $restriction . ')';
+            }, $restrictions));
+        }
+        if (trim($filter) === '') {
+            return '';
+        }
+
+        $parser = new OutageReport();
+        $host = $parser->parseObjectFilter($filter, 'host');
+        $service = $parser->parseObjectFilter($filter, 'service');
+        if ($host === null || $service === null) {
+            return '1 = 0';
+        }
+        array_push($params, ...$host['params'], ...$service['params']);
+
+        return '((s.id IS NULL AND ' . $host['sql'] . ') OR (s.id IS NOT NULL AND ' . $service['sql'] . '))';
     }
 
     private function parseDate(string $value): ?DateTimeImmutable

@@ -202,6 +202,7 @@ final class Restrictions
             && (
                 strpos($reportletClass, 'Icinga\\Module\\Icingadb\\ProvidedHook\\Reporting\\') === 0
                 || $reportletClass === 'Icinga\\Module\\Reporting\\Reports\\OutageReport'
+                || $reportletClass === 'Icinga\\Module\\Reporting\\Reports\\EventHistoryReport'
             );
     }
 

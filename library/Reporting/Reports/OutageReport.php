@@ -836,7 +836,7 @@ class OutageReport extends ReportHook
     /**
      * @return ?array{sql: string, params: array<int, string>}
      */
-    private function parseObjectFilter(string $filter, string $objectType): ?array
+    public function parseObjectFilter(string $filter, string $objectType): ?array
     {
         $filter = trim($filter);
         if (strpos($filter, '=') === false) {
