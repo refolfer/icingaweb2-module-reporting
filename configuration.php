@@ -9,21 +9,15 @@ namespace Icinga\Module\Reporting {
 
     $this->provideCssFile('system-report.css');
 
-    $this->menuSection(N_('Reporting'), ['icon' => 'fa-chart-simple', 'priority' => 100])
+    $this->menuSection(N_('Reporting'), [
+        'icon'     => 'fa-chart-simple',
+        'priority' => 100,
+        'url'      => 'reporting/reports'
+    ])
         ->add(N_('Reports'), [
-            'url'        => 'reporting/reports',
+            'url'        => 'reporting/reports?page=list',
             'priority'   => 10,
             'permission' => 'reporting/reports'
-        ])
-        ->add(N_('Time Frames'), [
-            'url'        => 'reporting/timeframes',
-            'priority'   => 20,
-            'permission' => 'reporting/timeframes'
-        ])
-        ->add(N_('Templates'), [
-            'url'        => 'reporting/templates',
-            'priority'   => 30,
-            'permission' => 'reporting/templates'
         ]);
 
     $this->provideConfigTab('backend', array(

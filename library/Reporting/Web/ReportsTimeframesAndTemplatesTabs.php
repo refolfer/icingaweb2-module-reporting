@@ -14,7 +14,7 @@ trait ReportsTimeframesAndTemplatesTabs
      */
     protected function createTabs()
     {
-        $tabs = $this->getTabs();
+        $tabs = $this->tabs;
         $tabs->getAttributes()->set('data-base-target', '_main');
 
         if ($this->hasPermission('reporting/reports')) {

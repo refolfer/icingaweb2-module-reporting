@@ -5,6 +5,48 @@
   outline: none;
 }
 
+.reporting-landing {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5em;
+  padding: 2em;
+}
+
+.reporting-landing-item {
+  align-items: center;
+  display: flex;
+  gap: 1em;
+  max-width: 24em;
+  padding: .5em;
+  text-decoration: none;
+
+  &:hover,
+  &:focus {
+    text-decoration: none;
+  }
+
+  > i {
+    color: @gray;
+    font-size: 2.5em;
+    width: 1.25em;
+  }
+}
+
+.reporting-landing-label {
+  display: flex;
+  flex-direction: column;
+  gap: .2em;
+
+  strong {
+    color: @text-color;
+  }
+
+  small {
+    color: @gray;
+    font-size: 1em;
+  }
+}
+
 .sla-column {
   border-radius: 0.5em;
   color: @text-color-on-icinga-blue;

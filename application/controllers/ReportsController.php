@@ -14,6 +14,7 @@ use Icinga\Module\Reporting\Web\Controller;
 use Icinga\Module\Reporting\Web\Forms\ReportForm;
 use Icinga\Module\Reporting\Web\ReportsTimeframesAndTemplatesTabs;
 use Icinga\Web\Notification;
+use Icinga\Web\Url as IcingaUrl;
 use ipl\Html\Html;
 use ipl\Web\Url;
 use ipl\Web\Widget\ButtonLink;
@@ -25,6 +26,26 @@ class ReportsController extends Controller
     public function indexAction(): void
     {
         $this->assertPermission('reporting/reports');
+
+        if ($this->params->get('page') !== 'list') {
+            $this->tabs->add('Reporting', ['url' => 'reporting/reports']);
+            $this->tabs->activate('Reporting');
+
+            $this->addContent(Html::tag('div', ['class' => 'reporting-landing'], [
+                Html::tag('a', [
+                    'class' => 'reporting-landing-item',
+                    'href'  => IcingaUrl::fromPath('reporting/reports', ['page' => 'list'])->getAbsoluteUrl()
+                ], [
+                    Html::tag('i', ['class' => 'icon-forward', 'aria-hidden' => 'true']),
+                    Html::tag('span', ['class' => 'reporting-landing-label'], [
+                        Html::tag('strong', $this->translate('Reports')),
+                        Html::tag('small', $this->translate('Open reports'))
+                    ])
+                ])
+            ]));
+            return;
+        }
+
         $this->createTabs()->activate('reports');
 
         $this->addControl(
