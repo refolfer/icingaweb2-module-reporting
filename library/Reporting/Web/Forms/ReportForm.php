@@ -195,6 +195,10 @@ class ReportForm extends CompatForm
             foreach ($config->getElements() as $element) {
                 $this->addElement($element);
             }
+
+            if ($reportlet instanceof \Icinga\Module\Reporting\Reports\EventHistoryReport) {
+                $reportlet->addAutocompleteOptions($this);
+            }
         }
 
         $this->addElement('submit', 'submit', [

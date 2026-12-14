@@ -13,6 +13,7 @@ namespace Icinga\Module\Reporting {
 
     $this->provideHook('reporting/Report', '\\Icinga\\Module\\Reporting\\Reports\\SystemReport');
     $this->provideHook('reporting/Report', '\\Icinga\\Module\\Reporting\\Reports\\OutageReport');
+    $this->provideHook('reporting/Report', '\\Icinga\\Module\\Reporting\\Reports\\EventHistoryReport');
 
     $this->provideHook('reporting/Action', '\\Icinga\\Module\\Reporting\\Actions\\SendMail');
 
