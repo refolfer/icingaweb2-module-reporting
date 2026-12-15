@@ -88,6 +88,17 @@ class EventHistoryReport extends ReportHook
                 'state' => t('State')
             ]
         ]);
+
+        $form->addElement('select', 'breakdown', [
+            'label' => t('Breakdown'),
+            'options' => [
+                'none' => t('None'),
+                'hour' => t('Hour'),
+                'day' => t('Day'),
+                'week' => t('Week'),
+                'month' => t('Month')
+            ]
+        ]);
     }
 
     public function addAutocompleteOptions(Form $form): void
@@ -113,21 +124,31 @@ class EventHistoryReport extends ReportHook
 
     public function getData(Timerange $timerange, ?array $config = null)
     {
+        $breakdown = $this->getBreakdown($config ?? []);
+        $dimensions = [t('Host'), t('Service'), t('Occurred at')];
+        if ($breakdown !== null) {
+            $dimensions[] = $this->getBreakdownLabel($breakdown);
+        }
         $rows = [];
         foreach ($this->fetchEvents($timerange, $config ?? []) as $event) {
+            $rowDimensions = [$event['host'], $event['service'], $event['time']];
+            if ($breakdown !== null) {
+                $rowDimensions[] = $this->formatBreakdown($event['timestamp'], $breakdown);
+            }
             $rows[] = (new ReportRow())
-                ->setDimensions([$event['host'], $event['service'], $event['time']])
+                ->setDimensions($rowDimensions)
                 ->setValues([$event['state'], $event['output']]);
         }
 
         return (new ReportData())
-            ->setDimensions([t('Host'), t('Service'), t('Occurred at')])
+            ->setDimensions($dimensions)
             ->setValues([t('State'), t('Plugin Output')])
             ->setRows($rows);
     }
 
     public function getHtml(Timerange $timerange, ?array $config = null)
     {
+        $breakdown = $this->getBreakdown($config ?? []);
         $events = $this->fetchEvents($timerange, $config ?? []);
         if (! $events) {
             return Html::tag('p', ['class' => 'empty-state'], t('No matching events found.'));
@@ -135,19 +156,30 @@ class EventHistoryReport extends ReportHook
 
         $rows = [];
         foreach ($events as $event) {
-            $rows[] = Html::tag('tr', null, [
+            $cells = [
                 Html::tag('td', null, $event['host']),
                 Html::tag('td', null, $event['service']),
-                Html::tag('td', null, $event['time']),
+                Html::tag('td', null, $event['time'])
+            ];
+            if ($breakdown !== null) {
+                $cells[] = Html::tag('td', null, $this->formatBreakdown($event['timestamp'], $breakdown));
+            }
+            $cells = array_merge($cells, [
                 Html::tag('td', null, $event['state']),
                 Html::tag('td', null, $event['output'])
             ]);
+            $rows[] = Html::tag('tr', null, $cells);
         }
 
+        $headers = [t('Host'), t('Service'), t('Occurred at')];
+        if ($breakdown !== null) {
+            $headers[] = $this->getBreakdownLabel($breakdown);
+        }
+        array_push($headers, t('State'), t('Plugin Output'));
         return Html::tag('table', ['class' => 'common-table'], [
             Html::tag('thead', null, Html::tag('tr', null, array_map(function ($label) {
                 return Html::tag('th', null, $label);
-            }, [t('Host'), t('Service'), t('Occurred at'), t('State'), t('Plugin Output')]))),
+            }, $headers))),
             Html::tag('tbody', null, $rows)
         ]);
     }
@@ -251,6 +283,7 @@ class EventHistoryReport extends ReportHook
                 'host' => (string) $row->host_name,
                 'service' => (string) ($row->service_name ?? ''),
                 'time' => date('Y-m-d H:i:s', (int) ($row->event_time / 1000)),
+                'timestamp' => (int) ($row->event_time / 1000),
                 'state' => $states[$state] ?? (string) $state,
                 'output' => trim((string) $row->output . "\n" . (string) $row->long_output)
             ];
@@ -262,6 +295,35 @@ class EventHistoryReport extends ReportHook
     private function names(string $value): array
     {
         return array_values(array_unique(array_filter(array_map('trim', explode(',', $value)), 'strlen')));
+    }
+
+    private function getBreakdown(array $config): ?string
+    {
+        $breakdown = $config['breakdown'] ?? 'none';
+
+        return in_array($breakdown, ['hour', 'day', 'week', 'month'], true) ? $breakdown : null;
+    }
+
+    private function getBreakdownLabel(string $breakdown): string
+    {
+        return [
+            'hour' => t('Hour'),
+            'day' => t('Day'),
+            'week' => t('Week'),
+            'month' => t('Month')
+        ][$breakdown];
+    }
+
+    private function formatBreakdown(int $timestamp, string $breakdown): string
+    {
+        $format = [
+            'hour' => 'Y-m-d H:00',
+            'day' => 'Y-m-d',
+            'week' => 'o-\\WW',
+            'month' => 'Y-m'
+        ][$breakdown];
+
+        return date($format, $timestamp);
     }
 
     private function getRestrictionSql(array &$params, ?string $filter = null): string
